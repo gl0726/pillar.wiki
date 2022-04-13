@@ -1,3 +1,5 @@
+# Pillar介绍
+
 ## 简介
 
 ​	pillar是基于redis的分布式主从任务分配通用框架, 主要解决master/slave之间任务分配, 心跳机制, 宕机处理, 异步执行的通用框架, 支持高可用, 高可靠。
@@ -290,7 +292,46 @@ yml配置参考官网: https://github.com/redisson/redisson/wiki/2.-%E9%85%8D%E7
 
 #### 3、java程序使用
 
+``` java
+public class Pillar {
 
+    public void createMaster() {
+        PConfig pConfig = pillarConfig(redissonClient());
+        PMaster<String> pillarMaster = new PillarMaster(pConfig);
+    }
+
+    public void createSaster() {
+        PConfig pConfig = pillarConfig(redissonClient());
+        PSlave<String> pillarSlave = new PillarSlave(pConfig);
+    }
+
+    private RedissonClient redissonClient() {
+        Config config = new Config();
+        config.setCodec(new JsonJacksonCodec())         // 序列化
+                .useSingleServer()                      // local模式
+                .setAddress("redis://127.0.0.1:6379");  // ip端口
+        return Redisson.create(config);
+    }
+
+    private PConfig pillarConfig(RedissonClient redissonClient) {
+        return org.pillar.core.config.PillarConfig.builder()
+                .prefix("pillar")                               // redis前缀
+                .redissonClient(redissonClient)                 // redissonClient
+                .expirationCount(5)                             // 心跳到期次数
+                .heartbeatInterval(1000 * 30)                   // 心跳间隔
+                .build();
+    }
+
+}
+```
+
+
+
+**更多关于pillarMaster/pillarSlave的使用可以参考单元测试类:**
+
+master:https://github.com/gl0726/pillar/blob/master/pillar-master/src/test/java/org/pillar/master/context/PillarMasterTest.java
+
+slave:https://github.com/gl0726/pillar/blob/master/pillar-slave/src/test/java/org/pillar/slave/context/PillarSlaveTest.java
 
 
 
@@ -336,7 +377,19 @@ public class TestConfiguration {
 
 
 
+#### 5、注意事项：
 
+1、PillarConfig中的prefix参数极为重要, 此参数代表pillar项目中所有内置redis-key的前缀, 故master和slave要的prefix要保持一致
+
+否则会造成队列不一致从而导致消费不到或注册不到心跳；
+
+​	若想在一个服务中使用多个不同的master/slave，则可以创建多个不同prefix参数的pillarConfig，然后创建master/slave。
+
+2、pillarMaster/pillarSlave 的consume消费接口调用一次便会消费一次，若不调用则永不消费，故开发人员可以在外部设置线程池和并发数来调用slave的consume接口, 自行控制消费速度。
+
+3、pillarMaster/pillarSlave 消费一次数据处理完毕后记得调用commit接口, 此时pillar会将内置的执行队列中的数据删除, 若不提交pillar会认为此任务一直在执行。
+
+4、若调用pillarMaster/pillarSlave的close接口，则pillarMaster/pillarSlave 将不会再向redis注册心跳，但此时若是调用consume接口，还是可以正常消费数据，故此接口常用于java进程kill时设置关闭钩子时调用。
 
 
 
